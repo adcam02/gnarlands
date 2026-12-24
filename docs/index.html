@@ -19,7 +19,7 @@ input, textarea { font-size: 16px; }
 .page { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3.2vh; color: #f4e8cf; font: 700 max(17px, 2.6vh)/1.35 "Trebuchet MS", "Avenir Next Rounded", "Avenir Next", system-ui, sans-serif; text-align: center;
   background: radial-gradient(75% 34% at 18% 104%, #22452b 0 98%, #0000 100%), radial-gradient(70% 26% at 84% 104%, #1c3a2c 0 98%, #0000 100%), radial-gradient(120% 90% at 50% 100%, #2f5a5a 0%, #23404a 38%, #131827 75%); transition: opacity .5s; padding: 0 8vw; box-sizing: border-box; }
 #name { display: flex; width: min(80vw, 128vh); }
-.l { min-width: 0; overflow: visible; margin: 0 -.5%; animation: bob 2.4s ease-in-out calc(var(--i) * .13s) infinite; }
+.l { will-change: transform; min-width: 0; overflow: visible; margin: 0 -.5%; animation: bob 2.4s ease-in-out calc(var(--i) * .13s) infinite; }
 @keyframes bob { 0%, 60%, 100% { transform: none } 30% { transform: translateY(-7%) rotate(-1.5deg) } }
 #who i { position: absolute; display: flex; gap: calc(var(--z) * .7vh); }
 #who b { width: calc(var(--z) * 3.4vh); height: calc(var(--z) * 4vh); border-radius: 50%; background: radial-gradient(circle at 58% 46%, #1a1424 0 30%, var(--c) 34%); animation: blink 5s calc(var(--t) * -1) infinite; }
@@ -45,18 +45,22 @@ input, textarea { font-size: 16px; }
   <button id="again">Try again</button>
 </div>
 <div id="turn" class="page"><svg viewBox="0 0 100 100"><rect x="28" y="6" width="44" height="88" rx="8" fill="#f4e8cf"/><rect x="33" y="15" width="34" height="66" rx="3" fill="#2b8f86"/><circle cx="50" cy="87.500" r="3.500" fill="#23404a"/></svg><div>Turn your phone sideways.<br>The table doesn't fit otherwise.</div></div>
-<script src="state.js"></script>
-<script src="phone.js"></script>
-<script src="programs.js"></script>
-<script src="pieces.js"></script>
-<script src="index.js"></script>
+<script src="state.js?6d3400fa6b"></script>
+<script src="phone.js?6d3400fa6b"></script>
+<script src="programs.js?6d3400fa6b"></script>
+<script src="pieces.js?6d3400fa6b"></script>
+<script src="index.js?6d3400fa6b"></script>
 <script>
-const CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":true,"fileSizes":{"index.pck":698031360,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":true,"fileSizes":{"index.pck":766677512,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const $ = id => document.getElementById(id);
 // The game calls done() when its first picture is up (phone.gd).
 window.gnarl = {
   say(words, part) { $('say').textContent = words; if (part >= 0) $('fill').style.width = Math.max(2, part * 100) + '%'; },
-  done() { if (window.tracing) console.log('GAME VISIBLE', Math.round(performance.now()), 'ms'); $('load').style.opacity = 0; setTimeout(() => $('load').style.display = 'none', 500); },
+  // From one screen to the next: this page's own picture, which goes on moving (the browser moves it, not the game) while the game builds and reads.
+  curtain(words) { clearTimeout(this.gone); const l = $('load'); this.up = true; $('say').textContent = words; $('bar').style.display = 'none'; l.style.transition = 'opacity .22s'; l.style.display = 'flex'; l.offsetWidth; l.style.opacity = 1; },
+  renew() { const b = document.body.appendChild(document.createElement('button')); b.textContent = 'There is a newer Gnarlands. Tap to load it.'; b.style = 'position:fixed;left:50%;bottom:12px;transform:translateX(-50%);z-index:9;font:700 16px system-ui;color:#fff6e6;background:#d24a26;border:0;border-radius:12px;padding:12px 22px'; b.onclick = () => location.reload(); },
+  done() { if (window.tracing) console.log('GAME VISIBLE', Math.round(performance.now()), 'ms'); $('load').style.opacity = 0; this.up = false; this.gone = setTimeout(() => { $('load').style.display = 'none'; }, 500); },
+  shaders() { return 0; }, // (the real one: shaders(), below)
   been() { try { localStorage.setItem('gnarlands_been', '1'); } catch { } }, // has a name: next time the world comes first
   wrong(words) { $('say').textContent = words; $('again').style.display = 'block'; $('load').style.display = 'flex'; $('load').style.opacity = 1; },
   side() { // how much the camera hole and the round corners take, left and right; the game lies between
@@ -84,10 +88,14 @@ const been = (() => { try { return localStorage.getItem('gnarlands_been') === '1
 async function shaders() { // begun while the rest is still coming (programs.js)
   try {
     const gl = $('canvas').getContext('webgl2', CONTEXT); if (!gl) return;
-    const w = await new Response((await fetch('warm.gz')).body.pipeThrough(new DecompressionStream('gzip'))).json();
+    const w = await new Response((await fetch('warm.gz?6d3400fa6b')).body.pipeThrough(new DecompressionStream('gzip'))).json();
     const all = w.shaders.map(([v, f, tf]) => [v.map(i => w.lines[i]).join('\n'), f.map(i => w.lines[i]).join('\n'), tf]);
     gl.getExtension('KHR_parallel_shader_compile');
-    const now = w.steps[been ? 1 : 0]; gnarlWarm(gl, all.slice(0, now)); window.warmRest = async () => { for (let i = now; i < all.length; i++) { while (gnarlBusy(gl) > 2) await new Promise(ok => setTimeout(ok, 60)); gnarlWarm(gl, all.slice(i, i + 1)); await new Promise(ok => setTimeout(ok, 16)); } };
+    const now = w.steps[been ? 1 : 0], left = new Set(all.keys()), start = i => { left.delete(i); gnarlWarm(gl, [all[i]]); all[i] = null; };
+    for (let i = 0; i < now; i++) start(i);
+    window.warmRest = async () => { for (const i of left) { while (gnarlBusy(gl) > 2) await new Promise(ok => setTimeout(ok, 60)); if (left.has(i)) start(i); await new Promise(ok => setTimeout(ok, 16)); } };
+    gnarl.shaders = screen => { let n = 0, busy = gnarlBusy(gl); for (const i of w.needs[screen] || []) if (left.has(i)) { n++; if (busy < 8) { start(i); busy++; } } return n + busy; }; // this screen comes next: its shaders first. How many are still being made
+
   } catch (e) { console.warn('shaders', e); } // then they are made when they are needed
 }
 const CONTEXT = { alpha: false, depth: true, stencil: false, antialias: false, premultipliedAlpha: true, preserveDrawingBuffer: true, powerPreference: 'default', failIfMajorPerformanceCaveat: false }; // what Godot asks for
@@ -95,7 +103,7 @@ if (window.tracing) { const g = HTMLCanvasElement.prototype.getContext; HTMLCanv
 { // the engine lies there packed (a quarter of the way to go)
   const real = window.fetch;
   window.fetch = async (what, how) => { if (!String(what.url || what).endsWith('index.wasm')) return real(what, how);
-    const r = await real('index.wasm.gz', how); if (!r.ok) throw new Error('engine: ' + r.status);
+    const r = await real('index.wasm.gz?6d3400fa6b', how); if (!r.ok) throw new Error('engine: ' + r.status);
     return new Response(r.body.pipeThrough(new DecompressionStream('gzip')), { headers: { 'Content-Type': 'application/wasm' } }); };
 }
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
@@ -104,10 +112,12 @@ async function begin() {
   if (missing.length) return gnarl.wrong('This browser is too old for Gnarlands. A newer Safari, Chrome or Edge will do.');
   shaders();
   const list = await fetch('pieces.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error('pieces.json: ' + r.status); return r.json(); });
-  const first = been ? 1 : 0, pack = window.pack = new Pieces(list), all = list.steps[first] + list.engine[1]; let a = 0, b = 0;
+  if (list.version !== '6d3400fa6b' && !sessionStorage.getItem('gnarl_afresh')) { sessionStorage.setItem('gnarl_afresh', '1'); return location.reload(); } // this page is older than the game
+  sessionStorage.removeItem('gnarl_afresh');
+  const first = been ? 1 : 0, pack = window.pack = new Pieces(list), here = pack.bytes(first), all = here + list.engine[1]; let a = 0, b = 0;
   const show = () => gnarl.say('Waking everybody up...', Math.min(.98, (a + b) / all));
   const engine = new Engine({ ...CONFIG, onProgress(now) { a = Math.min(now / list.engine[0], 1) * list.engine[1]; show(); } });
-  await Promise.all([engine.init('index'), pack.step(first, n => { b = Math.min(n, list.steps[first]); show(); })]);
+  await Promise.all([engine.init('index'), pack.step(first, n => { b = Math.min(n, here); show(); })]);
   pack.mount(gnarlFS, 'index.pck');
   gnarl.say('Setting the table...', 1);
   await new Promise(ok => setTimeout(ok, 60)); // so that the words are on the screen: the game takes over now

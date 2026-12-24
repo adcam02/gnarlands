@@ -19,11 +19,14 @@
     for (const [v, f, tf] of list) { const i = { p: R.createProgram.call(gl), src: [[gl.VERTEX_SHADER, v], [gl.FRAGMENT_SHADER, f]], binds: [], tf }; build(gl, i); warm.set(i.key = sum(v + f), i); i.src = null; }
   };
   window.gnarlBusy = gl => { let n = 0; for (const i of warm.values()) if (!i.done && !(i.done = R.getProgramParameter.call(gl, i.p, 0x91B1) !== false)) n++; return n; }; // COMPLETION_STATUS
+  // One that was made beforehand belongs to the first who asks; two of a kind never share (one would change the other's numbers, or take it along when it
+  // goes). Whoever goes leaves his behind for the next of the kind: coming home from a match, the world's shaders are all still there.
+  const claim = (gl, i) => { if (!i.w) { const w = warm.get(i.key); if (w) { warm.delete(i.key); i.w = w; } else { build(gl, i); i.w = i; } } return i.w; };
   const real = (gl, i) => { // now it has to be there
     if (i.real) return i.real;
-    const w = warm.get(i.key); if (w) { i.real = w.p; ready++; } else { build(gl, i); i.real = i.p; made++; }
+    const w = claim(gl, i); i.real = w.p; if (w === i) made++; else ready++;
     if (local) { const t = performance.now(); if (!R.getProgramParameter.call(gl, i.real, gl.LINK_STATUS)) console.error('SHADER', R.getProgramInfoLog.call(gl, i.real), ...(i.live || []).map(s => R.getShaderInfoLog.call(gl, s)));
-      const ms = performance.now() - t; if (window.tracing) { gnarlShaders.drawn.push([i.src[0][1], i.src[1][1], i.tf]); if (ms > 250) console.log('WAITED' + (ms > 1000 ? ' LONG' : ''), w ? 'warm' : 'cold', Math.round(ms), 'ms', '#' + (gnarlShaders.drawn.length - 1), [...new Set([...i.src[1][1].matchAll(/^\w+ m_(\w+)\(/gm)].map(x => x[1]))].slice(0, 8).join()); } }
+      const ms = performance.now() - t; if (window.tracing) { gnarlShaders.drawn.push([i.src[0][1], i.src[1][1], i.tf]); if (ms > 250) console.log('WAITED' + (ms > 1000 ? ' LONG' : ''), w !== i ? 'warm' : 'cold', Math.round(ms), 'ms', '#' + (gnarlShaders.drawn.length - 1), [...new Set([...i.src[1][1].matchAll(/^\w+ m_(\w+)\(/gm)].map(x => x[1]))].slice(0, 8).join()); } }
     R.useProgram.call(gl, i.real); i.src = null;
     for (const [idx, bind] of i.blocks) { const n = R.getUniformBlockIndex.call(gl, i.real, i.u.blocks[idx]); if (n !== gl.INVALID_INDEX) R.uniformBlockBinding.call(gl, i.real, n, bind); }
     for (const [fn, loc, a] of i.wait) { const l = where(gl, loc); if (l) R[fn].call(gl, l, ...a); }
@@ -56,7 +59,10 @@
   G.uniformBlockBinding = function (p, idx, bind) { const i = P(p); if (idx === this.INVALID_INDEX) return; if (!i.real) i.blocks.push([idx, bind]); else { const n = R.getUniformBlockIndex.call(this, i.real, i.u.blocks[idx]); if (n !== this.INVALID_INDEX) R.uniformBlockBinding.call(this, i.real, n, bind); } };
   G.getAttribLocation = function (p, name) { return R.getAttribLocation.call(this, real(this, P(p)), name); };
   G.useProgram = function (p) { cur = p ? P(p) : null; if (!p || cur.real) R.useProgram.call(this, p ? cur.real : null); };
-  G.deleteProgram = function (p) { const i = p && told.get(p); if (i) { const w = warm.get(i.key); if (w && (w.p === p || w.p === i.real)) warm.delete(i.key); if (i.real && i.real !== i.p) R.deleteProgram.call(this, i.real); } R.deleteProgram.call(this, p); };
+  G.deleteProgram = function (p) { const i = p && told.get(p); if (!i) return R.deleteProgram.call(this, p); told.delete(p); const g = i.real || i.w && i.w.p;
+    if (cur === i) cur = null;
+    if (g && !warm.has(i.key)) { warm.set(i.key, { p: g, key: i.key, done: !!i.real || i.w.done }); if (g === p) return; } else if (g && g !== p) R.deleteProgram.call(this, g);
+    R.deleteProgram.call(this, p); };
   for (const fn of Object.keys(R).filter(n => /^uniform(\d|Matrix)/.test(n))) {
     const f = R[fn], v = fn.endsWith('v'), mat = fn.startsWith('uniformMatrix');
     G[fn] = function (l, a, b, c, d) {
@@ -70,10 +76,15 @@
   }
   // The ones that move sparks and dust can take Windows ten seconds. Nobody stands still for those: they begin to fly when they are ready.
   let resting = false;
-  const later = (gl, i) => { const w = warm.get(i.key) || i; if (w === i && !i.begun) { build(gl, i); i.begun = true; warm.set(i.key, i); } const t = performance.now(); if (w.done) return false; if (t < (w.next || 0)) return true; w.next = t + 250; return !(w.done = R.getProgramParameter.call(gl, w.p, 0x91B1) !== false); }; // asked four times a second: every question makes the page wait
+  const later = (gl, i) => { const w = claim(gl, i), t = performance.now(); if (w.done) return false; if (t < (w.next || 0)) return true; w.next = t + 100; return !(w.done = R.getProgramParameter.call(gl, w.p, 0x91B1) !== false); }; // asked four times a second: every question makes the page wait
   G.beginTransformFeedback = function (mode) { if (cur && !cur.real) { if (later(this, cur)) { resting = true; return; } real(this, cur); } R.beginTransformFeedback.call(this, mode); };
   G.endTransformFeedback = function () { if (resting) resting = false; else R.endTransformFeedback.call(this); };
-  for (const fn of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements']) { const f = R[fn]; G[fn] = function () { if (resting) return; if (cur && !cur.real) real(this, cur); return f.apply(this, arguments); }; }
+  // Nor for anything else that comes into view with a shader we didn't know: it appears when its shader is ready, a moment later. Only on what is painted
+  // anew every frame: a picture that is taken once (a card, a portrait) must have everything on it, so there we do wait.
+  let frame = 0; const runs = new WeakMap(); { const tick = () => { frame++; requestAnimationFrame(tick); }; requestAnimationFrame(tick); }
+  const painted = f => { if (!f) return; let s = runs.get(f); if (!s) runs.set(f, s = [frame, 0]); if (s[0] !== frame) { s[1] = frame - s[0] === 1 ? s[1] + 1 : 0; s[0] = frame; } };
+  const steady = () => { const f = at[0x8CA9], s = f && runs.get(f); return !!s && s[1] > 5; };
+  for (const fn of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements']) { const f = R[fn]; G[fn] = function () { if (resting) return; if (cur && !cur.real) { if (window.gnarl && gnarl.up === false && arguments[fn.startsWith('drawArrays') ? 2 : fn === 'drawRangeElements' ? 3 : 1] > 12 && steady() && later(this, cur)) return; real(this, cur); } return f.apply(this, arguments); }; }
 
   // Two questions Godot puts every frame. The answer never changes, but asking makes the page stand still until the graphics card has caught up
   // (on a PC 17 ms of 22). So they are answered from memory, and forgotten as soon as anything happens that could change them.
@@ -82,7 +93,7 @@
   for (const [fn, on] of [['enable', true], ['disable', false]]) G[fn] = function (c) { if (c === 0x0C11) scissor = on; R[fn].call(this, c); };
   const twice = /[?&]twice\b/.test(location.search); // for comparing: Godot asks who draws, and draws everything twice for a stranger
   G.getParameter = function (n) { return n === 0x0C11 ? scissor : twice && n === 0x1F01 ? 'somebody' : R.getParameter.call(this, n); };
-  G.bindFramebuffer = function (t, f) { if (t === 0x8D40) at[0x8CA8] = at[0x8CA9] = f; else at[t] = f; R.bindFramebuffer.call(this, t, f); };
+  G.bindFramebuffer = function (t, f) { if (t === 0x8D40) at[0x8CA8] = at[0x8CA9] = f; else at[t] = f; if (t !== 0x8CA8) painted(f); R.bindFramebuffer.call(this, t, f); };
   G.deleteFramebuffer = function (f) { for (const k in at) if (at[k] === f) at[k] = null; R.deleteFramebuffer.call(this, f); };
   const slot = t => at[t === 0x8D40 ? 0x8CA9 : t];
   for (const [fn, k] of [['framebufferTexture2D', 3], ['framebufferTextureLayer', 2], ['framebufferRenderbuffer', 3]]) G[fn] = function (...a) {

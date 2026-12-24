@@ -14,7 +14,7 @@
   let V = plain, v = null, rv = null, A = null, ra = null, U = 0x84C0, ru = 0x84C0, prog; // capital: as Godot believes, small r: as it really is
   const tex = new Map(), gen = Array.from({ length: N }, () => ['', 0, 0, 0, 0]), caps = new Map();
   const array = () => { if (rv !== v) { R.bindVertexArray.call(M, v); rv = v; } };
-  const buffer = () => { if (ra !== A) { R.bindBuffer.call(M, 0x8892, A); ra = A; } };
+  const buffer = () => { if (ra !== A && !(A && A.corners)) { R.bindBuffer.call(M, 0x8892, A); ra = A; } };
   const unit = () => { if (ru !== U) { R.activeTexture.call(M, U); ru = U; } };
   const inputs = () => { V.dirty = false; const s = V; for (let i = 0; i < N; i++) {
     if (s.on[i] !== s.ron[i]) { if (s.on[i]) R.enableVertexAttribArray.call(M, i); else R.disableVertexAttribArray.call(M, i); s.ron[i] = s.on[i]; }
@@ -32,7 +32,11 @@
       array(); buffer(); R.vertexAttribPointer.call(M, i, size, type, norm, stride, at); p.buf = A; p.a = size; p.b = type; p.c = n; p.d = stride; p.e = at; },
     vertexAttribIPointer(i, size, type, stride, at) { const p = V.p[i]; if (p.buf === A && p.a === size && p.b === type && p.c === 2 && p.d === stride && p.e === at) return;
       array(); buffer(); R.vertexAttribIPointer.call(M, i, size, type, stride, at); p.buf = A; p.a = size; p.b = type; p.c = 2; p.d = stride; p.e = at; },
-    bindBuffer(t, o) { o = o || null; if (t === 0x8892) { A = o; return; } if (t === 0x8893) { if (V.elem === o) return; array(); V.elem = o; } R.bindBuffer.call(M, t, o); },
+    bindBuffer(t, o) { o = o || null; if (t === 0x8892) { A = o; return; } if (t === 0x8893) { if (o) o.corners = true; if (V.elem === o) return; array(); V.elem = o; } R.bindBuffer.call(M, t, o); },
+    // When a Polygon2D gets new points (the tails of the speech bubbles, every frame) Godot writes its list of corners as if it were a list of points. WebGL
+    // refuses that for good reason and the old corners stay; so it is written as what it is.
+    bufferSubData(t, at, data, from, len) { if (t !== 0x8892 || !A || !A.corners) { settle(); R.bufferSubData.call(M, t, at, data, from, len); return; }
+      array(); const was = V.elem || null; if (was !== A) R.bindBuffer.call(M, 0x8893, A); R.bufferSubData.call(M, 0x8893, at, data, from, len); if (was !== A) R.bindBuffer.call(M, 0x8893, was); gnarlState.corners = (gnarlState.corners || 0) + 1; },
     deleteBuffer(o) { if (o) { array(); if (A === o) A = null; if (ra === o) ra = null; if (V.elem === o) V.elem = null; for (const p of V.p) if (p.buf === o) p.buf = undefined; } R.deleteBuffer.call(M, o); },
     activeTexture(u) { U = u; },
     bindTexture(t, o) { o = o || null; const k = (U - 0x84C0) * 65536 + t; if (tex.get(k) === o) return; unit(); R.bindTexture.call(M, t, o); tex.set(k, o); },
@@ -43,6 +47,15 @@
     getUniformLocation(p, name) { const all = p.gnarl || (p.gnarl = new Map()), k = name.replace(/\[0\]$/, ''); let l = all.get(k); if (l === undefined) { l = R.getUniformLocation.call(M, p, name); all.set(k, l); if (l) { l.free = k.includes('['); l.had = null; } } return l; }, // one place, one memory
     linkProgram(p) { p.gnarl = null; R.linkProgram.call(M, p); },
   };
+  // Godot copies depth and stencil about after drawing the 3D picture, and nearly all of that is for nothing (27 of 59 ms at the table on a weak chip):
+  // with the colours (1), stretched to the screen below 100 % sharpness (2), and the stencil along with the depth that shaders read (4); no shader of
+  // ours uses the stencil. gnarlState.depths says which of them to let through all the same; ?depths in the address: all, to compare on a phone.
+  gnarlState.depths = /[?&]depths\b/.test(location.search) ? 7 : 0;
+  own.blitFramebuffer = (x0, y0, x1, y1, u0, v0, u1, v1, mask, how) => { const let_ = gnarlState.depths;
+    if (mask & 0x4000) { if (!(let_ & 1)) mask = 0x4000; }
+    else if (!(let_ & 2) && (Math.abs(x1 - x0) !== Math.abs(u1 - u0) || Math.abs(y1 - y0) !== Math.abs(v1 - v0))) return;
+    else if (!(let_ & 4) && mask === 0x500) mask = 0x100;
+    R.blitFramebuffer.call(M, x0, y0, x1, y1, u0, v0, u1, v1, mask, how); };
   for (const fn of ['vertexAttrib4f', 'vertexAttribI4ui', 'vertexAttribI4i']) own[fn] = (i, a, b, c, d) => { const g = gen[i]; if (g[0] === fn && g[1] === a && g[2] === b && g[3] === c && g[4] === d) return; g[0] = fn; g[1] = a; g[2] = b; g[3] = c; g[4] = d; R[fn].call(M, i, a, b, c, d); };
   for (const fn of ['vertexAttrib1f', 'vertexAttrib2f', 'vertexAttrib3f', 'vertexAttrib1fv', 'vertexAttrib2fv', 'vertexAttrib3fv', 'vertexAttrib4fv', 'vertexAttribI4iv', 'vertexAttribI4uiv']) own[fn] = (i, ...a) => { gen[i][0] = ''; R[fn].call(M, i, ...a); };
   for (const n of [1, 2, 3, 4]) for (const kind of ['f', 'i', 'ui']) {
