@@ -17,7 +17,9 @@
   };
   window.gnarlWarm = (gl, list) => { // [[vertex, fragment, tf or null]]
     for (const [v, f, tf] of list) { const i = { p: R.createProgram.call(gl), src: [[gl.VERTEX_SHADER, v], [gl.FRAGMENT_SHADER, f]], binds: [], tf }; build(gl, i); warm.set(i.key = sum(v + f), i); i.src = null; }
+    return list.map(([v, f]) => sum(v + f));
   };
+  window.gnarlDrop = (gl, k) => { const i = warm.get(k); if (!i) return false; warm.delete(k); R.deleteProgram.call(gl, i.p); return true; }; // only one that nobody draws with
   window.gnarlBusy = gl => { let n = 0; for (const i of warm.values()) if (!i.done && !(i.done = R.getProgramParameter.call(gl, i.p, 0x91B1) !== false)) n++; return n; }; // COMPLETION_STATUS
   // One that was made beforehand belongs to the first who asks; two of a kind never share (one would change the other's numbers, or take it along when it
   // goes). Whoever goes leaves his behind for the next of the kind: coming home from a match, the world's shaders are all still there.
@@ -39,7 +41,7 @@
     const size = s => { if (s === undefined) return 1; if (/^\d+u?$/.test(s)) return parseInt(s); const m = all.match(new RegExp('(?:#define\\s+' + s + '\\s+|const\\s+(?:highp\\s+|mediump\\s+|lowp\\s+)?u?int\\s+' + s + '\\s*=\\s*)\\(?(?:u?int\\()?(\\d+)')); return m ? parseInt(m[1]) : 64; };
     for (const m of all.matchAll(/^[ \t]*(?:layout\s*\([^)]*\)\s*)?uniform\s+(?:(?:lowp|mediump|highp)\s+)?(\w+)\s+(\w+)\s*(?:\[\s*(\w+)\s*\])?\s*;/gm)) if (!have.has(m[2])) { have.add(m[2]); const n = size(m[3]); u.list.push({ name: m[3] === undefined ? m[2] : m[2] + '[0]', size: n, type: 0x1406 }); }
     for (const m of all.matchAll(/^[ \t]*(?:layout\s*\([^)]*\)\s*)?uniform\s+(\w+)\s*(?:\/\/[^\n]*)?\s*\{/gm)) if (!u.blocks.includes(m[1])) u.blocks.push(m[1]);
-    names.set(key, u); return u;
+    u = JSON.parse(JSON.stringify(u)); names.set(key, u); return u; // (copied: a word cut out of a text keeps the whole text in memory)
   };
   G.shaderSource = function (s, t) { text.set(s, gnarlFix(t)); };
   G.getShaderSource = function (s) { return text.get(s) ?? null; };

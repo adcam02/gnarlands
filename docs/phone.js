@@ -59,6 +59,7 @@
     }
     return out;
   }
+  window.gnarlPacked = () => { const g = document.getElementById('canvas').getContext('webgl2'); return g ? ['etc', 'astc', 's3tc', 'pvrtc'].filter(k => (g.getSupportedExtensions() || []).some(e => e.endsWith('compressed_texture_' + k))).join('+') || 'NOTHING PACKED' : '?'; }; // (fps.js)
   const etc = g => g._etc === undefined ? g._etc = !!g.getExtension('WEBGL_compressed_texture_etc') : g._etc;
   const like = (g, f) => { const n = KIND[f][0]; return [n === 1 ? g.R8 : n === 2 ? g.RG8 : f === 0x9275 || f === 0x9277 || f === 0x9279 ? g.SRGB8_ALPHA8 : g.RGBA8, n === 1 ? g.RED : n === 2 ? g.RG : g.RGBA]; };
   const part = (data, from, size) => from === undefined ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data.buffer, data.byteOffset + from, size || data.byteLength - from);
