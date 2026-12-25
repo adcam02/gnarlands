@@ -10,7 +10,8 @@
   let shaders = 0;
   window.requestAnimationFrame = f => raf(t => {
     const made = window.gnarlShaders ? gnarlShaders.made : 0; f(t); const now = performance.now(), gap = M.last ? now - M.last : 0; M.last = now;
-    if (gap > 0 && !document.hidden) { M.t.push([now, gap]); if (gap > 60) {
+    const same = t === M.at && M.t.length; M.at = t; // programs.js asks for every picture too: two calls, one picture
+    if (gap > 0 && !document.hidden) { if (same) { const l = M.t[M.t.length - 1]; l[0] = now; l[1] += gap; } else M.t.push([now, gap]); if (gap > 60) {
       const n = [...new Set(M.reads.map(file).filter(Boolean).map(x => x.split('/').pop().replace(/\.(remap|import)$/, '').replace(/-[0-9a-f]{32}/, '')))], what = [];
       if (n.length) what.push('read ' + n[0] + (n.length > 1 ? ' +' + (n.length - 1) : '')); if (gnarlFps.late) what.push(gnarlFps.late + ' LATE'); if (gnarlFps.near) what.push(gnarlFps.near + ' from disk'); if (window.gnarlShaders && gnarlShaders.made > made) what.push(gnarlShaders.made - made + ' shaders'); if (gnarlFps.added) what.push('new ' + gnarlFps.added);
       M.stops.push([now, gap, what.join(', ') || '-', !!(window.gnarl && gnarl.up)]); } }

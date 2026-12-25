@@ -119,3 +119,12 @@
     return t;
   };
 }
+
+// Words that come whole and not as keys (dictation, the emoji panel, a keyboard's suggestion): on a phone the engine has a real text field for them, on a
+// computer it only listens to words being put together. So they are told as such. (Ordinary keys never get here: the engine takes them first.)
+document.addEventListener('beforeinput', e => {
+  const i = e.target;
+  if (i.className !== 'ime' || e.isComposing || !e.data || !/^insert(Text|ReplacementText)$/.test(e.inputType)) return;
+  e.preventDefault();
+  for (const kind of ['compositionstart', 'compositionend']) i.dispatchEvent(new CompositionEvent(kind, { data: e.data }));
+}, true);
