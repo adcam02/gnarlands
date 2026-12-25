@@ -7,12 +7,12 @@
 class Disk {
   static async open() {
     try {
-      const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('pieces', { create: true }), d = new Disk(); d.dir = dir; d.at = new Map(); d.jobs = new Map(); d.n = 0;
-      d.worker = new Worker(URL.createObjectURL(new Blob([`let dir; onmessage = async ({ data: [id, name, bytes] }) => { let h; try {
+      const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('pieces', { create: true }), d = new Disk(); d.dir = dir; d.at = new Map(); d.jobs = new Map(); d.writing = new Map(); d.n = 0; d.lost = 0;
+      d.worker = new Worker(URL.createObjectURL(new Blob([`let dir; const held = new Set(); onmessage = async ({ data: [id, name, bytes] }) => { let h, f; try {
         dir ??= await (await navigator.storage.getDirectory()).getDirectoryHandle('pieces', { create: true });
-        h = await (await dir.getFileHandle(name, { create: true })).createSyncAccessHandle(); await h.truncate(0); let n = h.write(new Uint8Array(1), { at: 0 }); n += h.write(bytes, { at: 1 }); await h.flush(); await h.close(); h = null;
-        if (n !== bytes.length + 1) throw 'full'; postMessage([id, true]); } catch (e) { try { if (h) await h.close(); await dir.removeEntry(name); } catch { } postMessage([id, false, String(e)]); } }`])));
-      d.worker.onmessage = ({ data: [id, ok, why] }) => { if (!ok && !d.told) { d.told = true; console.warn('disk', why); } d.jobs.get(id)(ok); d.jobs.delete(id); };
+        f = await dir.getFileHandle(name, { create: true }); held.add(f); h = await f.createSyncAccessHandle(); await h.truncate(0); let n = h.write(new Uint8Array(1), { at: 0 }); n += h.write(bytes, { at: 1 }); await h.flush(); await h.close(); h = null;
+        if (n !== bytes.length + 1) throw 'full'; postMessage([id, true]); } catch (e) { try { if (h) { await h.close(); await dir.removeEntry(name); } } catch { } postMessage([id, e && e.name === 'NoModificationAllowedError' ? null : false, String(e)]); } held.delete(f); }`])));
+      d.worker.onmessage = ({ data: [id, ok, why] }) => { if (ok === false && !d.told) { d.told = true; console.warn('disk', why); } d.jobs.get(id)(ok); d.jobs.delete(id); };
       const try1 = new Uint8Array([255, 254, 7]); if (!await d.put('try', try1, true)) return null; // does it write, and can it be asked for while standing still?
       const s = Pieces.ask(d.at.get('try')); if (s.length !== 4 || (s.charCodeAt(1) & 255) !== 255 || s.charCodeAt(3) !== 7) return null;
       for await (const [name, h] of dir.entries()) if (!d.at.has(name)) d.at.set(name, h); // what is here from last time; its address when it is quiet
@@ -24,7 +24,17 @@ class Disk {
   has(name) { return this.at.has(name); }
   where(name) { const a = this.at.get(name); return typeof a === 'string' ? a : null; }
   async get(name, long) { try { const b = await (await (await this.dir.getFileHandle(name)).getFile()).arrayBuffer(); if (b.byteLength === long + 1) return new Uint8Array(b, 1); } catch { } this.at.delete(name); return null; }
-  async put(name, bytes, again) { if (this.at.has(name) && !again) return true; const id = ++this.n, ok = await new Promise(ok => { this.jobs.set(id, ok); this.worker.postMessage([id, name, bytes]); }); if (ok) await this.know(name, await this.dir.getFileHandle(name)); return ok && this.at.has(name); }
+  // One writer at a time for each piece: one that is on its way may be asked for at once as well (now()), and a file open twice is an error. The second waits,
+  // and writes only if the first could not (names say what is inside, so both have the same). The worker holds on to each file (held): Chrome threw away 3 of
+  // 100 while they were being opened, and never answered. Nobody waits longer than half a minute for a writer in any case; should it come later, the file is known then.
+  async put(name, bytes, again) { for (let w; (w = this.writing.get(name));) if (await w) return true; if (this.at.has(name) && !again) return true;
+    const w = this.write(name, bytes).catch(() => false).finally(() => this.writing.delete(name)); this.writing.set(name, w); return w; }
+  async patience() { for (let k = 0; k < 60; k++) await new Promise(ok => setTimeout(ok, 500)); } // in steps: while the page stands still no answer can come in either
+  async write(name, bytes) {
+    for (let go = 0; ; go++) { const id = ++this.n, said = new Promise(ok => { this.jobs.set(id, ok); this.worker.postMessage([id, name, bytes]); }), know = async () => { await this.know(name, await this.dir.getFileHandle(name)); return this.at.has(name); };
+      const ok = await Promise.race([said, this.patience()]);
+      if (ok) return know(); if (ok === undefined) { this.lost++; said.then(ok => ok && know()).catch(() => {}); return false; }
+      if (ok === false || go === 5) return false; await new Promise(ok => setTimeout(ok, 200)); } } // null: open in another window
   async only(names) { for (const [name, a] of [...this.at]) if (!names.has(name) && name !== 'try') { this.at.delete(name); if (typeof a === 'string') URL.revokeObjectURL(a); try { await this.dir.removeEntry(name); } catch { } } }
 }
 
@@ -38,6 +48,7 @@ class Pieces {
     this.phone = matchMedia('(pointer: coarse)').matches;
     this.used = new Map(); // piece -> how much of it the game has read
     this.home = new Set(); // the pieces of the screen we are on ("@match")
+    this.asked = new Map(); // piece -> when somebody last asked for it: whoever waits for several must not see one push out the other
     if (this.phone) setInterval(() => this.sweep(), 1000);
     this.room = (this.phone ? 112 : 700) << 20; // how much stays in memory unpacked; the browser keeps the rest on disk
   }
@@ -45,11 +56,12 @@ class Pieces {
   bytes(n) { return this.upTo(n).reduce((a, i) => a + this.long(i), 0); }
   url(i) { return 'p/' + this.pieces[i] + '.bin'; }
   long(i) { return Math.min(this.piece, this.size - i * this.piece); }
-  // Too much? First goes what the game has read, then what belongs to the title and the town while we are elsewhere, then what isn't of this place, then the oldest.
+  // Too much? First goes what the game has read, then what belongs to the title and the town while we are elsewhere, then what isn't of this place, then the oldest. What was asked for just now and hasn't been read stays through all but the last.
   keep(i, bytes) {
     if (!this.here.has(i) && this.eaten(i)) this.used.delete(i); // back again: it will be read again
-    this.here.delete(i); this.here.set(i, bytes); const home = this.home, end = this.steps[this.steps.length - 1] / this.piece;
-    for (const goes of [k => this.eaten(k), k => home.size && k < end && !home.has(k), k => !home.has(k), () => true]) for (const k of this.here.keys()) { if (this.here.size * this.piece <= this.room) return bytes; if (k !== i && !this.fixed.has(k) && goes(k)) this.here.delete(k); }
+    this.here.delete(i); this.here.set(i, bytes); const home = this.home, end = this.steps[this.steps.length - 1] / this.piece, now = performance.now(), due = k => now - this.asked.get(k) < 3000;
+    const eaten = k => this.eaten(k), any = () => true;
+    for (const goes of [eaten, k => home.size && k < end && !home.has(k), k => !home.has(k), any]) for (const k of this.here.keys()) { if (this.here.size * this.piece <= this.room) return bytes; if (k !== i && !this.fixed.has(k) && goes(k) && (goes === eaten || goes === any || !due(k))) this.here.delete(k); }
     return bytes;
   }
   // What the game has read of piece i. When that was all of it, a phone lets it go after two seconds (sweep): the game keeps what it made of it.
@@ -92,7 +104,7 @@ class Pieces {
   want(words) {
     let all = true; const list = [], now = performance.now();
     for (const w of words.split(' ')) { const screen = w[0] === '@'; if (screen && this.names[w]) this.home = new Set(this.names[w]);
-      for (const i of this.names[w] || []) { const b = this.here.get(i); if (b) this.keep(i, b);
+      for (const i of this.names[w] || []) { this.asked.set(i, now); const b = this.here.get(i); if (b) this.keep(i, b);
         else if (this.phone && this.eaten(i) && (screen || now - this.used.get(i).at < 30000)) continue; // read already: the game has made something of it, and holds that
         else { all = false; list.push(i); } } }
     if (list.length) { this.first = [...new Set([...list, ...this.first])]; this.go(); }

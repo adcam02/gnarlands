@@ -48,7 +48,9 @@
   G.compileShader = function () { };
   G.getShaderParameter = function (s, n) { return n === this.COMPILE_STATUS ? true : R.getShaderParameter.call(this, s, n); };
   G.getShaderInfoLog = () => '';
-  G.attachShader = function (p, s) { P(p).shaders.push([R.getShaderParameter.call(this, s, this.SHADER_TYPE), s]); };
+  const kinds = new WeakMap(); // asking the card what kind a shader is makes the page wait until every picture on its way is drawn (43 to 78 ms on a slow one)
+  G.createShader = function (k) { const s = R.createShader.call(this, k); if (s) kinds.set(s, k); return s; };
+  G.attachShader = function (p, s) { P(p).shaders.push([kinds.get(s) ?? R.getShaderParameter.call(this, s, this.SHADER_TYPE), s]); };
   G.detachShader = function () { };
   G.transformFeedbackVaryings = function (p, v, mode) { P(p).tf = [[...v], mode]; };
   G.bindAttribLocation = function (p, n, name) { P(p).binds.push([n, name]); };
