@@ -45,14 +45,14 @@ input, textarea { font-size: 16px; }
   <button id="again">Try again</button>
 </div>
 <div id="turn" class="page"><svg viewBox="0 0 100 100"><rect x="28" y="6" width="44" height="88" rx="8" fill="#f4e8cf"/><rect x="33" y="15" width="34" height="66" rx="3" fill="#2b8f86"/><circle cx="50" cy="87.500" r="3.500" fill="#a63420"/></svg><div>Turn your phone sideways.<br>The table doesn't fit otherwise.</div></div>
-<script>window.gnarlVersion = '27a0a5313d'; if (/[?&]fps\b/.test(location.search)) document.write('<script src="fps.js?27a0a5313d"><\/script>');</script>
-<script src="state.js?27a0a5313d"></script>
-<script src="phone.js?27a0a5313d"></script>
-<script src="programs.js?27a0a5313d"></script>
-<script src="pieces.js?27a0a5313d"></script>
-<script src="index.js?27a0a5313d"></script>
+<script>window.gnarlVersion = '53129b2bc9'; if (/[?&]fps\b/.test(location.search)) document.write('<script src="fps.js?53129b2bc9"><\/script>');</script>
+<script src="state.js?53129b2bc9"></script>
+<script src="phone.js?53129b2bc9"></script>
+<script src="programs.js?53129b2bc9"></script>
+<script src="pieces.js?53129b2bc9"></script>
+<script src="index.js?53129b2bc9"></script>
 <script>
-const CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":true,"fileSizes":{"index.pck":1173219604,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
+const CONFIG = {"args":[],"canvasResizePolicy":2,"emscriptenPoolSize":8,"ensureCrossOriginIsolationHeaders":true,"executable":"index","experimentalVK":true,"fileSizes":{"index.pck":908540920,"index.wasm":39514754},"focusCanvas":true,"gdextensionLibs":[],"godotPoolSize":4};
 const $ = id => document.getElementById(id), phone = matchMedia('(pointer: coarse)').matches;
 // The game calls done() when its first picture is up (phone.gd).
 // How short of memory this device is: 0 not, 1, 2 (then the picture is drawn with fewer points). Up when it takes the graphics away or throws the page out
@@ -101,7 +101,7 @@ const been = (() => { try { return localStorage.getItem('gnarlands_been') === '1
 async function shaders() { // begun while the rest is still coming (programs.js)
   try {
     const gl = $('canvas').getContext('webgl2', CONTEXT); if (!gl) return;
-    const w = await new Response((await fetch('warm.gz?27a0a5313d')).body.pipeThrough(new DecompressionStream('gzip'))).json();
+    const w = await new Response((await fetch('warm.gz?53129b2bc9')).body.pipeThrough(new DecompressionStream('gzip'))).json();
     const text = i => { const [v, f, tf] = w.shaders[i]; return [v.map(i => w.lines[i]).join('\n'), f.map(i => w.lines[i]).join('\n'), tf]; }; // put together when it is wanted: all of them at once are 40 MB
     gl.getExtension('KHR_parallel_shader_compile');
     const now = w.steps[been ? 1 : 0], left = new Set(w.shaders.keys()), keys = new Map(), start = i => { left.delete(i); keys.set(i, gnarlWarm(gl, [text(i)])[0]); };
@@ -120,7 +120,7 @@ if (window.tracing) { const g = HTMLCanvasElement.prototype.getContext; HTMLCanv
 { // the engine lies there packed (a quarter of the way to go)
   const real = window.fetch;
   window.fetch = async (what, how) => { if (!String(what.url || what).endsWith('index.wasm')) return real(what, how);
-    const r = await real('index.wasm.gz?27a0a5313d', how); if (!r.ok) throw new Error('engine: ' + r.status);
+    const r = await real('index.wasm.gz?53129b2bc9', how); if (!r.ok) throw new Error('engine: ' + r.status);
     return new Response(r.body.pipeThrough(new DecompressionStream('gzip')), { headers: { 'Content-Type': 'application/wasm' } }); };
 }
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
@@ -129,7 +129,7 @@ async function begin() {
   if (missing.length) return gnarl.wrong('This browser is too old for Gnarlands. A newer Safari, Chrome or Edge will do.');
   shaders();
   const list = await fetch('pieces.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error('pieces.json: ' + r.status); return r.json(); });
-  if (list.version !== '27a0a5313d' && !sessionStorage.getItem('gnarl_afresh')) { sessionStorage.setItem('gnarl_afresh', '1'); return location.reload(); } // this page is older than the game
+  if (list.version !== '53129b2bc9' && !sessionStorage.getItem('gnarl_afresh')) { sessionStorage.setItem('gnarl_afresh', '1'); return location.reload(); } // this page is older than the game
   sessionStorage.removeItem('gnarl_afresh');
   const first = been ? 1 : 0, pack = window.pack = new Pieces(list), here = pack.bytes(first), all = here + list.engine[1]; let a = 0, b = 0;
   const show = () => gnarl.say('Waking everybody up...', Math.min(.98, (a + b) / all));
