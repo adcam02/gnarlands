@@ -41,7 +41,8 @@ class Disk {
 class Pieces {
   constructor(list) {
     Object.assign(this, list); // size, piece, steps [bytes], names {who: [pieces]}, lands {id: [pieces]}, pieces [names], engine
-    this.here = new Map(); this.coming = new Map(); this.trace = []; this.late = 0; this.near = 0; this.first = []; this.busy = 0;
+    this.here = new Map(); this.coming = new Map(); this.trace = []; this.late = 0; this.near = 0; this.first = []; this.busy = 0; this.going = new Set(); this.rests = new Map(); this.mute = new Set(); // (mute: asked for, and nothing at all has come for 10 s)
+    // who holds one of the four places, and who is left alone for a moment because it could not be had
     this.disk = Disk.open(); // a promise: where the pieces lie unpacked on this device; null where the browser has no such thing
     this.disk.then(d => { this.shelf = d; });
     this.fixed = new Set(list.stay || []); // scripts and lists: never thrown out
@@ -82,10 +83,10 @@ class Pieces {
       const box = await this.store(), url = this.url(i); let r = box && await box.match(url);
       if (r && !hold && !disk) return;
       for (let go = 0; ; go++) try {
-        const mine = !r; if (mine) { r = await fetch(url); if (r.status === 404) await this.gone(); if (!r.ok) throw new Error(url + ': ' + r.status); }
-        const packed = await r.arrayBuffer(); bytes = new Uint8Array(await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+        const mine = !r; let packed; if (mine) { [r, packed] = await this.fetch(url, i); if (r.status === 404) await this.gone(); if (!r.ok) throw new Error(url + ': ' + r.status); }
+        else packed = await r.arrayBuffer(); bytes = new Uint8Array(await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
         if (bytes.length !== this.long(i)) { if (box) box.delete(url); throw new Error(url + ': cut short'); }
-        if (hold) this.keep(i, bytes);
+        this.mute.delete(i); if (hold) this.keep(i, bytes);
         const kept = (disk ? disk.put(name, bytes) : Promise.resolve(false)).then(ok => { if (ok && box && !mine) box.delete(url); // an older version of the game kept them packed
           else if (!ok && mine && box) return box.put(url, new Response(packed)); }).catch(() => {}); // a full disk is no reason to stop
         if (!hold) await kept;
@@ -106,22 +107,23 @@ class Pieces {
     for (const w of words.split(' ')) { const screen = w[0] === '@'; if (screen && this.names[w]) this.home = new Set(this.names[w]);
       for (const i of this.names[w] || []) { this.asked.set(i, now); const b = this.here.get(i); if (b) this.keep(i, b);
         else if (this.phone && this.eaten(i) && (screen || now - this.used.get(i).at < 30000)) continue; // read already: the game has made something of it, and holds that
-        else { all = false; list.push(i); } } }
+        else { all = false; if (!(this.rests.get(i) > now)) list.push(i); } } }
     if (list.length) { this.first = [...new Set([...list, ...this.first])]; this.go(); }
     return all;
   }
-  go() { while (this.busy < 4 && this.first.length) { const i = this.first.shift(); if (this.here.has(i)) continue; this.busy++; this.bring(i).catch(() => {}).finally(() => { this.busy--; this.go(); }); } }
+  go() { while (this.busy < 4 && this.first.length) { const i = this.first.shift(); if (this.here.has(i) || this.going.has(i)) continue; this.busy++; this.going.add(i);
+    this.bring(i).then(() => this.rests.delete(i), () => this.rests.set(i, performance.now() + 8000)).finally(() => { this.busy--; this.going.delete(i); this.go(); }); } }
   // While you play, one at a time and only onto the disk: first what everybody comes to, then the lands, the nearest first. Not on a line one pays for.
   async rest() {
     const calm = () => new Promise(ok => window.requestIdleCallback ? requestIdleCallback(ok, { timeout: 2000 }) : setTimeout(ok, 200)), sleep = ms => new Promise(ok => setTimeout(ok, ms));
-    const net = navigator.connection || {}, done = new Set(), dear = net.saveData || net.type === 'cellular';
+    const net = navigator.connection || {}, done = new Set(), bad = new Set(), dear = net.saveData || net.type === 'cellular';
     const next = () => { const own = this.upTo(this.steps.length - 1).find(i => !done.has(i)); if (own !== undefined) return own;
       if (dear) return; for (const l of [this.land, ...(this.around || []), ...Object.keys(this.lands)]) { const i = (this.lands[l] || []).find(i => !done.has(i)); if (i !== undefined) return i; }
       if (!this.phone) for (let i = 0; i < this.pieces.length; i++) if (!done.has(i)) return i; };
     for (let i; (i = next()) !== undefined;) {
       while (document.hidden || this.busy) await sleep(400);
       if (this.phone) { await sleep(150); await calm(); }
-      try { await this.bring(i, null, !this.phone); done.add(i); } catch { if (this.old) return; await sleep(5000); }
+      try { await this.bring(i, null, !this.phone); done.add(i); } catch { if (this.old) return; if (bad.has(i)) done.add(i); else bad.add(i); await sleep(5000); } // twice in vain: on to the next. Whoever wants it asks for it
     }
     this.full = true;
     const box = await this.store(), mine = new Set(this.pieces), disk = await this.disk; // what an older version of the game left behind
@@ -130,17 +132,25 @@ class Pieces {
   }
   // A piece that isn't on the server any more: there is a newer game. This one goes on with what it has, and says so.
   async gone() { if (this.old) return; try { const r = await fetch('pieces.json', { cache: 'no-store' }); if (r.ok && (await r.json()).version !== this.version) { this.old = true; gnarl.renew(); } } catch { } }
-  now(i, o) { // the game stands still until it is here
-    let b = this.here.get(i), near = false;
+  now(i, o) { // the game stands still until it is here. null: it can't be had
+    let b = this.here.get(i), near = false; const vain = this.rests.get(i) > performance.now(); // asked for in vain a moment ago: once more, not six times
     if (b) return this.keep(i, b);
     const lies = this.shelf && this.shelf.where(this.pieces[i]); if (lies) { const s = Pieces.ask(lies); if (s.length === this.long(i) + 1) { b = Pieces.raw(s, 1); near = true; this.near++; if (window.gnarlFps) gnarlFps.near++; } else this.shelf.at.delete(this.pieces[i]); } // from this device: some 20 ms
     // A browser asks nobody else (not sw.js, not the box) when a page stands still for something: over the line, or out of the browser's own memory.
-    for (let go = 0; !b; go++) { const s = Pieces.ask(this.url(i));
+    const mute = this.mute.has(i); // a question that stops the page has no end of its own: it would stand still for good
+    for (let go = 0; !b; go++) { const s = mute ? '' : Pieces.ask(this.url(i));
       if (s.charCodeAt(0) === 0x1f) { b = Pieces.unpack(Pieces.raw(s, 0), this.long(i)); if (this.shelf) this.shelf.put(this.pieces[i], b); break; }
-      if (go === 5) { this.gone(); throw new Error('piece ' + i); } }
+      if (go === 5 || vain || mute) { this.gone(); this.rests.set(i, performance.now() + 8000); console.warn('piece', i, 'cannot be had', window.gnarlFile ? gnarlFile(i * this.piece + o) : ''); return null; } }
     if (!near) { this.late++; if (window.gnarlFps) gnarlFps.late++; } if (window.tracing) console.log(near ? 'NEAR' : 'LATE', i, window.gnarlFile ? gnarlFile(i * this.piece + o) : '');
     return this.keep(i, b);
   }
+  // Over the line, and not for ever: when nothing at all has come for 20 s the question is dropped, and bring() asks again. Counted in steps of a second:
+  // while the page stands still or lies in the background nothing can come in either, and then only one step goes by.
+  async fetch(url, i) {
+    const stop = new AbortController(), got = []; let still = 0; const clock = setInterval(() => { if (++still === 10) this.mute.add(i); if (still === 20) stop.abort(); }, 1000);
+    try { const r = await fetch(url, { signal: stop.signal, headers: { 'x-piece': '1' } }); still = 0; this.mute.delete(i); if (!r.ok) return [r];
+      for (const from = r.body.getReader(); ;) { const { done, value } = await from.read(); if (done) return [r, await new Blob(got).arrayBuffer()]; got.push(value); still = 0; this.mute.delete(i); }
+    } finally { clearInterval(clock); } }
   static ask(url) { const x = new XMLHttpRequest(); try { x.open('GET', url, false); x.overrideMimeType('text/plain; charset=x-user-defined'); x.send(); return x.status === 200 ? x.responseText : ''; } catch { return ''; } }
   static raw(s, from) { const n = s.length - from, b = new Uint8Array(n); for (let k = 0; k < n; k++) b[k] = s.charCodeAt(k + from); return b; }
   // gzip by hand, for when nobody can wait: a browser asks nobody (not sw.js either) when a page stands still for something. Tables, 10 and 9 bits at once.
@@ -175,7 +185,8 @@ class Pieces {
     node.stream_ops = { ...node.stream_ops, mmap: undefined, read(stream, into, at, n, from) {
       n = Math.max(0, Math.min(n, me.size - from)); let done = 0;
       if (window.tracing && n) { const t = me.trace, l = t[t.length - 1]; if (l && l[0] + l[1] === from) l[1] += n; else t.push([from, n]); }
-      while (done < n) { const i = Math.floor((from + done) / me.piece), o = from + done - i * me.piece, k = Math.min(n - done, me.piece - o); into.set(me.now(i, o).subarray(o, o + k), at + done); me.read(i, o, k); done += k; }
+      while (done < n) { const i = Math.floor((from + done) / me.piece), o = from + done - i * me.piece, k = Math.min(n - done, me.piece - o); const b = me.now(i, o); if (!b) return done; // the file ends early: Godot says so and goes on without it. An error thrown in here would be the end of the game
+        into.set(b.subarray(o, o + k), at + done); me.read(i, o, k); done += k; }
       if (window.gnarlFps) gnarlFps.read(from);
       return n; } };
   }

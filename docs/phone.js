@@ -94,6 +94,14 @@
   window.gnarlFix = t => {
     // no lights shaped like a plate in this game; leaving them out makes every shader ready four times sooner on Windows
     if (t.includes('DISABLE_LIGHT_AREA')) t = t.replace(/(#version 300 es\s*\n)/, '$1#define DISABLE_LIGHT_AREA\n');
+    // the glow comes from a picture that is smooth already: one look at it instead of eight (0.3 ms, at most 13 of 255 differ)
+    if (t.includes('vec4 get_glow_color(vec2 uv) {')) t = t.replace(/(vec4 get_glow_color\(vec2 uv\) \{)[\s\S]*?return color \/ 12\.0;/, '$1\n\tvec4 color = textureLod(glow_color, uv, 0.0);\n#ifdef USE_LUMINANCE_MULTIPLIER\n\tcolor = color / luminance_multiplier;\n#endif\n\treturn color;');
+    // and what that last step does to the colours (into light, the tone curve, out of light again, a little more colour) is looked up in a cube that
+    // programs.js works out beforehand (0.6 ms). gnarl_k is 0 until the cube is there: then it works it out as ever.
+    if (/^#define USE_BCS\s*$/m.test(t) && t.includes('uniform float luminance_multiplier;') && !/^#define (USE_SSAO|USE_COLOR_CORRECTION|USE_MULTIVIEW)/m.test(t)) {
+      const a = t.lastIndexOf('color.rgb = srgb_to_linear(color.rgb);'), b = t.indexOf('frag_color = color;', a);
+      if (a > 0 && b > 0) t = (t.slice(0, a) + 'if (gnarl_k > 0.0) { color.rgb = max(color.rgb, 0.0); color.rgb = textureLod(gnarl_cube, color.rgb / (color.rgb + 1.0) * gnarl_k + 0.5 / float(textureSize(gnarl_cube, 0).x), 0.0).rgb * 1.5 - 0.25; } else {\n' + t.slice(a, b) + '}\n' + t.slice(b))
+        .replace('uniform float luminance_multiplier;', 'uniform float luminance_multiplier;\nuniform highp sampler3D gnarl_cube;\nuniform float gnarl_k;'); }
     if (tail.test(t)) t = t.replace(first, 'vec3 ph_base = frag_color.rgb;\n\tfrag_color.rgb *= exposure;').replace(tail, `
 #ifdef APPLY_TONEMAPPING
 #define PH_SHOW(c) linear_to_srgb(apply_tonemapping((c) * exposure))

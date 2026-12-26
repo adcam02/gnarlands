@@ -32,7 +32,8 @@
     R.useProgram.call(gl, i.real); i.src = null;
     for (const [idx, bind] of i.blocks) { const n = R.getUniformBlockIndex.call(gl, i.real, i.u.blocks[idx]); if (n !== gl.INVALID_INDEX) R.uniformBlockBinding.call(gl, i.real, n, bind); }
     for (const [fn, loc, a] of i.wait) { const l = where(gl, loc); if (l) R[fn].call(gl, l, ...a); }
-    i.wait = null; return i.real;
+    i.wait = null; if (i.u.list.some(x => x.name === 'gnarl_cube')) { i.k = -1; i.kAt = R.getUniformLocation.call(gl, i.real, 'gnarl_k'); R.uniform1i.call(gl, R.getUniformLocation.call(gl, i.real, 'gnarl_cube'), 15); }
+    return i.real;
   };
   const where = (gl, l) => l.real === undefined ? l.real = R.getUniformLocation.call(gl, l.i.real, l.name) : l.real;
   const uniforms = i => { // what the text declares; more than is used, which does no harm
@@ -85,10 +86,36 @@
   G.endTransformFeedback = function () { if (resting) resting = false; else R.endTransformFeedback.call(this); };
   // Nor for anything else that comes into view with a shader we didn't know: it appears when its shader is ready, a moment later. Only on what is painted
   // anew every frame: a picture that is taken once (a card, a portrait) must have everything on it, so there we do wait.
+  // The last step of a scene turns every point into light, sends it through the tone curve and back, and gives it a little more colour. All of that
+  // depends on the colour alone, so it is worked out here for 48 x 48 x 48 colours and looked up (phone.js puts the question into the shader). Each
+  // place has its own numbers (Godot sends them before it draws the scene); a cube is only made for numbers that stay, two slices a picture.
+  // Dark colours lie closer together than bright ones, and what falls out of range is kept until after the mixing: at most 1 of 255 off, nearly everywhere.
+  const cubes = [], tone = [0, 0, 0, 0, 0], N = 48, curve = x => (x * (x + 0.0245786) - 0.000090537) / (x * (0.983729 * x + 0.432951) + 0.238081), film = x => (x * (0.88 * x + 0.06) + 0.002) / (x * (0.88 * x + 0.6) + 0.06) - 0.01 / 0.3;
+  let seated = null; const cubed = window.gnarlCube = { on: !/[?&]nocube\b/.test(location.search), all: cubes };
+  G.bufferData = function (t, d, u, from, n) {
+    if (t === 0x8A11 && n === 48 && d && d.buffer) { const v = new DataView(d.buffer, d.byteOffset + from * (d.BYTES_PER_ELEMENT || 1), 48); tone[0] = v.getInt32(4, true); tone[1] = v.getFloat32(16, true); tone[2] = v.getFloat32(32, true); tone[3] = v.getFloat32(36, true); tone[4] = v.getFloat32(40, true); }
+    return arguments.length < 4 ? R.bufferData.call(this, t, d, u) : R.bufferData.apply(this, arguments); };
+  const axis = Array.from({ length: N }, (_, i) => { const q = i / (N - 1) * 0.8, c = q / (1 - q); return c * (c * (c * 0.305306011 + 0.682171111) + 0.012522878); }); // 0 to 4, and into light
+  const slice = (c, z) => { const [aces, white, bright, con, sat] = c.key, d = c.data, b0 = axis[z], srgb = x => { x = x / white * bright; return 0.5 + ((x > 0 ? Math.max(1.055 * Math.pow(x, 0.416666667) - 0.055, 0) : 0) - 0.5) * con; }, put = v => v <= -0.25 ? 0 : v >= 1.25 ? 1023 : Math.round((v + 0.25) * 682);
+    let o = z * N * N; for (let y = 0; y < N; y++) for (let x = 0, g0 = axis[y]; x < N; x++) {
+      let r = axis[x], g = g0, b = b0;
+      if (aces === 3) { const p = curve(1.074942 * r + 0.638244 * g + 0.086814 * b), q = curve(0.1368 * r + 1.635012 * g + 0.028188 * b), s = curve(0.05112 * r + 0.240894 * g + 1.507986 * b); r = 1.60475 * p - 0.53108 * q - 0.07367 * s; g = -0.10208 * p + 1.10813 * q - 0.00605 * s; b = -0.00327 * p - 0.07276 * q + 1.07602 * s; }
+      else { r = film(r); g = film(g); b = film(b); }
+      r = srgb(r); g = srgb(g); b = srgb(b); const m = (r + g + b) / 3;
+      d[o++] = (put(m + (r - m) * sat) | put(m + (g - m) * sat) << 10 | put(m + (b - m) * sat) << 20 | 3 << 30) >>> 0; } };
+  const cube = (gl, i) => {
+    let c = null; if (cubed.on && (tone[0] === 2 || tone[0] === 3)) { for (const x of cubes) { const k = x.key; if (k[0] === tone[0] && k[1] === tone[1] && k[2] === tone[2] && k[3] === tone[3] && k[4] === tone[4]) { c = x; break; } }
+      if (!c) { cubes.push(c = { key: [...tone], seen: 0, z: 0, data: null, tex: null }); if (cubes.length > 6) { const old = cubes.shift(); if (old.tex) R.deleteTexture.call(gl, old.tex); if (seated === old) seated = null; } } }
+    const at = 0x84C0 + 15, on = tex => { const was = R.getParameter.call(gl, 0x84E0); R.activeTexture.call(gl, at); R.bindTexture.call(gl, 0x806F, tex); return () => R.activeTexture.call(gl, was); }; // (nobody else has a solid picture there)
+    if (c && !c.tex && ++c.seen > 20) { c.data ??= new Uint32Array(N * N * N); for (let k = 0; k < 2 && c.z < N; k++) slice(c, c.z++);
+      if (c.z === N) { const pb = R.getParameter.call(gl, 0x88EF); if (pb) R.bindBuffer.call(gl, 0x88EC, null); const back = on(c.tex = R.createTexture.call(gl)); R.texImage3D.call(gl, 0x806F, 0, 0x8059, N, N, N, 0, 0x1908, 0x8368, c.data);
+        for (const [n, v] of [[0x2801, 0x2601], [0x2800, 0x2601], [0x2802, 0x812F], [0x2803, 0x812F], [0x8072, 0x812F], [0x813D, 0]]) R.texParameteri.call(gl, 0x806F, n, v); back(); if (pb) R.bindBuffer.call(gl, 0x88EC, pb); seated = c; c.data = null; } }
+    const k = c && c.tex ? (N - 1) / N * 1.25 : 0; if (k && seated !== c) { on(c.tex)(); seated = c; }
+    if (i.k !== k) R.uniform1f.call(gl, i.kAt, i.k = k); };
   let frame = 0; const runs = new WeakMap(); { const tick = () => { frame++; requestAnimationFrame(tick); }; requestAnimationFrame(tick); }
   const painted = f => { if (!f) return; let s = runs.get(f); if (!s) runs.set(f, s = [frame, 0]); if (s[0] !== frame) { s[1] = frame - s[0] === 1 ? s[1] + 1 : 0; s[0] = frame; } };
   const steady = () => { const f = at[0x8CA9], s = f && runs.get(f); return !!s && s[1] > 5; };
-  for (const fn of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements']) { const f = R[fn]; G[fn] = function () { if (resting) return; if (cur && !cur.real) { if (window.gnarl && gnarl.up === false && arguments[fn.startsWith('drawArrays') ? 2 : fn === 'drawRangeElements' ? 3 : 1] > 12 && steady() && later(this, cur)) return; real(this, cur); } return f.apply(this, arguments); }; }
+  for (const fn of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements']) { const f = R[fn]; G[fn] = function () { if (resting) return; if (cur && !cur.real) { if (window.gnarl && gnarl.up === false && arguments[fn.startsWith('drawArrays') ? 2 : fn === 'drawRangeElements' ? 3 : 1] > 12 && steady() && later(this, cur)) return; real(this, cur); } if (cur && cur.kAt) cube(this, cur); return f.apply(this, arguments); }; }
 
   // Two questions Godot puts every frame. The answer never changes, but asking makes the page stand still until the graphics card has caught up
   // (on a PC 17 ms of 22). So they are answered from memory, and forgotten as soon as anything happens that could change them.
