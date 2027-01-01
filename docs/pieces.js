@@ -105,7 +105,8 @@ class Pieces {
   want(words) {
     let all = true; const list = [], now = performance.now();
     for (const w of words.split(' ')) { const screen = w[0] === '@'; if (screen && this.names[w]) this.home = new Set(this.names[w]);
-      for (const i of this.names[w] || []) { this.asked.set(i, now); const b = this.here.get(i); if (b) this.keep(i, b);
+      for (const i of this.names[w] || []) { this.asked.set(i, now); if (!this.phone && w.startsWith('door/')) this.fixed.add(i); // a computer keeps what lies behind the doors: they open at once, however long ago it was
+        const b = this.here.get(i); if (b) this.keep(i, b);
         else if (this.phone && this.eaten(i) && (screen || now - this.used.get(i).at < 30000)) continue; // read already: the game has made something of it, and holds that
         else { all = false; if (!(this.rests.get(i) > now)) list.push(i); } } }
     if (list.length) { this.first = [...new Set([...list, ...this.first])]; this.go(); }

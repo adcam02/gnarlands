@@ -20,7 +20,7 @@
     return list.map(([v, f]) => sum(v + f));
   };
   window.gnarlDrop = (gl, k) => { const i = warm.get(k); if (!i) return false; warm.delete(k); R.deleteProgram.call(gl, i.p); return true; }; // only one that nobody draws with
-  window.gnarlBusy = gl => { let n = 0; for (const i of warm.values()) if (!i.done && !(i.done = R.getProgramParameter.call(gl, i.p, 0x91B1) !== false)) n++; return n; }; // COMPLETION_STATUS
+  window.gnarlBusy = (gl, only) => { let n = 0; for (const [k, i] of warm) if (!(only && !only.has(k)) && !i.done && !(i.done = R.getProgramParameter.call(gl, i.p, 0x91B1) !== false)) n++; return n; }; // COMPLETION_STATUS
   // One that was made beforehand belongs to the first who asks; two of a kind never share (one would change the other's numbers, or take it along when it
   // goes). Whoever goes leaves his behind for the next of the kind: coming home from a match, the world's shaders are all still there.
   const claim = (gl, i) => { if (!i.w) { const w = warm.get(i.key); if (w) { warm.delete(i.key); i.w = w; } else { build(gl, i); i.w = i; } } return i.w; };
